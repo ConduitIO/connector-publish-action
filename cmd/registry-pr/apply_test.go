@@ -110,16 +110,53 @@ func TestApply_VersionBump_KeepsSourceYanks(t *testing.T) {
 	}
 }
 
-func TestApply_VersionBump_AlreadyPresentIsNoop(t *testing.T) {
+// sourceWithPlanned is sourcePostgres with the planned 0.14.1 entry already
+// appended, as a merged earlier run of the same publish left it, its
+// releasedAt from that earlier run. mutate may change the entry first.
+func sourceWithPlanned(t *testing.T, outputDir string, mutate func(map[string]any)) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(outputDir, newVersionFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["releasedAt"] = "2026-01-02T03:04:05Z"
+	if mutate != nil {
+		mutate(m)
+	}
+	entry, _ := json.Marshal(m)
+	return strings.Replace(sourcePostgres, "\n  }\n ]\n}", "\n  },\n  "+string(entry)+"\n ]\n}", 1)
+}
+
+func TestApply_VersionBump_RepublishSameIsNoop(t *testing.T) {
 	outputDir := planVersionBump(t)
-	content := strings.Replace(sourcePostgres, `"version": "0.14.0"`, `"version": "0.14.1"`, 1)
+	content := sourceWithPlanned(t, outputDir, nil)
 	indexDir, file := indexCheckout(t, content)
 	if err := run([]string{"apply", "-output-dir", outputDir, "-index-dir", indexDir}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	out, _ := os.ReadFile(file)
 	if string(out) != content {
-		t.Fatal("a version already in the source must not be rewritten")
+		t.Fatal("re-publishing the same release must leave the file unchanged")
+	}
+}
+
+func TestApply_VersionBump_RepublishDifferentFails(t *testing.T) {
+	outputDir := planVersionBump(t)
+	content := sourceWithPlanned(t, outputDir, func(m map[string]any) {
+		m["artifacts"].([]any)[0].(map[string]any)["sha256"] = "1111111111111111111111111111111111111111111111111111111111111111"
+	})
+	indexDir, file := indexCheckout(t, content)
+	err := run([]string{"apply", "-output-dir", outputDir, "-index-dir", indexDir})
+	if err == nil || !strings.Contains(err.Error(), "immutable") {
+		t.Fatalf("expected apply to refuse a different entry for a published version, got %v", err)
+	}
+	out, _ := os.ReadFile(file)
+	if string(out) != content {
+		t.Fatal("a refused re-publish must not change the file")
 	}
 }
 

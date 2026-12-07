@@ -38,8 +38,9 @@ var connectorFileRE = regexp.MustCompile(`^index/connectors/[a-z0-9][a-z0-9.-]*\
 //
 //   - version-bump: appends D/new-version.json to C's existing connector file
 //     with prbuild.AppendVersion, which keeps every existing byte. If the file
-//     already lists the version it is left unchanged and apply succeeds, so a
-//     re-run does not fail and never rewrites a published entry.
+//     already lists the version with the same content (releasedAt aside) it is
+//     left unchanged and apply succeeds, so a re-run is a no-op; with different
+//     content apply fails, because a published version is immutable.
 //   - new-name: copies the planned file, refusing if C already has one.
 func runApply(args []string) error {
 	var outputDir, indexDir string
@@ -90,8 +91,11 @@ func runApply(args []string) error {
 		}
 		out, err := prbuild.AppendVersion(cur, v)
 		if errors.Is(err, prbuild.ErrVersionPresent) {
-			fmt.Fprintf(os.Stderr, "::warning::%s already lists %s; left unchanged\n", meta.ConnectorFilePath, v.Version)
+			fmt.Fprintf(os.Stderr, "::notice::%s already lists %s with the same content; left unchanged\n", meta.ConnectorFilePath, v.Version)
 			return nil
+		}
+		if errors.Is(err, prbuild.ErrVersionConflict) {
+			return fmt.Errorf("apply: %s: %w; a published version is immutable: publish a new version, or change the entry in a reviewed registry PR", meta.ConnectorFilePath, err)
 		}
 		if err != nil {
 			return fmt.Errorf("apply: %s: %w", meta.ConnectorFilePath, err)

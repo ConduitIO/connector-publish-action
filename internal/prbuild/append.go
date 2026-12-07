@@ -20,14 +20,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 
 	conduitindex "github.com/conduitio/conduit/pkg/registry/index"
 )
 
 // ErrVersionPresent is returned by AppendVersion when the file already lists
-// the version. The file is never rewritten in that case: published entries are
-// append-only, so the caller reports it and changes nothing.
+// the version with the same content, ignoring `releasedAt` (the plan stamps it
+// fresh on every run). A re-run of the same publish is then a no-op.
 var ErrVersionPresent = errors.New("version already present in the connector file")
+
+// ErrVersionConflict is returned by AppendVersion when the file already lists
+// the version with different content: a re-cut release (moved tag, new
+// binaries), or a version yanked or deprecated since. A published version is
+// immutable, so the fix is a new version or a deliberate registry PR, never
+// a silent success that leaves sha256 values that no longer match the release.
+var ErrVersionConflict = errors.New("version already present in the connector file with different content")
 
 // AppendVersion returns file with v appended to its top-level "versions"
 // array. Every byte of file outside the insertion point is kept: existing
@@ -39,16 +47,16 @@ var ErrVersionPresent = errors.New("version already present in the connector fil
 // the signed index lags the source until index-sign runs, and rebuilding the
 // file from it dropped the yanks of six kafka versions in registry #129.
 //
-// It fails when file is not a JSON object with exactly one "versions" array,
-// and returns ErrVersionPresent when that array already lists v.Version.
+// It fails when file is not a JSON object with exactly one "versions" array.
+// When that array already lists v.Version it returns ErrVersionPresent if every
+// such entry equals v (ignoring `releasedAt`, and `deprecated: false` against
+// an absent one) and ErrVersionConflict otherwise.
 func AppendVersion(file []byte, v conduitindex.ConnectorVersion) ([]byte, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(file, &top); err != nil {
 		return nil, fmt.Errorf("prbuild: connector file is not a JSON object: %w", err)
 	}
-	var existing []struct {
-		Version string `json:"version"`
-	}
+	var existing []json.RawMessage
 	raw, ok := top["versions"]
 	if !ok {
 		return nil, errors.New(`prbuild: connector file has no "versions" array`)
@@ -56,10 +64,27 @@ func AppendVersion(file []byte, v conduitindex.ConnectorVersion) ([]byte, error)
 	if err := json.Unmarshal(raw, &existing); err != nil {
 		return nil, fmt.Errorf(`prbuild: connector file "versions" is not an array of objects: %w`, err)
 	}
-	for _, e := range existing {
-		if e.Version == v.Version {
-			return nil, fmt.Errorf("%w: %s", ErrVersionPresent, v.Version)
+	want, err := normalizedVersion(v)
+	if err != nil {
+		return nil, err
+	}
+	present := false
+	for i, raw := range existing {
+		var e map[string]any
+		if err := json.Unmarshal(raw, &e); err != nil {
+			return nil, fmt.Errorf("prbuild: connector file versions[%d] is not an object: %w", i, err)
 		}
+		if e["version"] != v.Version {
+			continue
+		}
+		present = true
+		normalize(e)
+		if !reflect.DeepEqual(e, want) {
+			return nil, fmt.Errorf("%w: %s (versions[%d])", ErrVersionConflict, v.Version, i)
+		}
+	}
+	if present {
+		return nil, fmt.Errorf("%w: %s", ErrVersionPresent, v.Version)
 	}
 
 	keyStart, closeIdx, err := locateVersions(file)
@@ -110,6 +135,30 @@ func AppendVersion(file []byte, v conduitindex.ConnectorVersion) ([]byte, error)
 		return nil, err
 	}
 	return out, nil
+}
+
+// normalizedVersion is v as a generic JSON value, normalized like an existing entry.
+func normalizedVersion(v conduitindex.ConnectorVersion) (map[string]any, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("prbuild: could not marshal version %s: %w", v.Version, err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	normalize(m)
+	return m, nil
+}
+
+// normalize drops what may differ between two publishes of the same release:
+// releasedAt, and deprecated when false (the schema default, which the
+// Action's type always writes and a hand-written entry may omit).
+func normalize(m map[string]any) {
+	delete(m, "releasedAt")
+	if d, ok := m["deprecated"]; ok && d == false {
+		delete(m, "deprecated")
+	}
 }
 
 // locateVersions returns the offset of the top-level "versions" key and of

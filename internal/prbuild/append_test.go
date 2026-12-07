@@ -18,7 +18,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	conduitindex "github.com/conduitio/conduit/pkg/registry/index"
 
@@ -128,11 +130,49 @@ func TestAppendVersion_MatchesIndentation(t *testing.T) {
 	}
 }
 
-func TestAppendVersion_VersionPresent(t *testing.T) {
-	in := []byte(`{"name":"x","versions":[{"version":"v2","yanked":{"reason":"r"}}]}`)
-	_, err := prbuild.AppendVersion(in, newVersion("v2"))
+func TestAppendVersion_RepublishSameContentIsPresent(t *testing.T) {
+	earlier := newVersion("v2")
+	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	earlier.ReleasedAt = &ts
+	entry, _ := json.Marshal(earlier)
+	// Same content, written without the default deprecated:false.
+	entry = []byte(strings.Replace(string(entry), `,"deprecated":false`, "", 1))
+	in := []byte(`{"name":"x","versions":[` + string(entry) + `]}`)
+
+	later := newVersion("v2")
+	now := time.Now().UTC()
+	later.ReleasedAt = &now
+	_, err := prbuild.AppendVersion(in, later)
 	if !errors.Is(err, prbuild.ErrVersionPresent) {
-		t.Fatalf("expected ErrVersionPresent, got %v", err)
+		t.Fatalf("expected ErrVersionPresent for a re-publish of the same release, got %v", err)
+	}
+}
+
+func TestAppendVersion_RepublishDifferentContentConflicts(t *testing.T) {
+	cases := map[string]func(m map[string]any){
+		"new sha256": func(m map[string]any) {
+			m["artifacts"].([]any)[0].(map[string]any)["sha256"] = "ff"
+		},
+		"yanked since": func(m map[string]any) {
+			m["yanked"] = map[string]any{"reason": "r", "yankedAt": "2026-12-06T00:00:00Z"}
+		},
+		"deprecated since": func(m map[string]any) { m["deprecated"] = true },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			b, _ := json.Marshal(newVersion("v2"))
+			var m map[string]any
+			if err := json.Unmarshal(b, &m); err != nil {
+				t.Fatal(err)
+			}
+			mutate(m)
+			entry, _ := json.Marshal(m)
+			in := []byte(`{"name":"x","versions":[` + string(entry) + `]}`)
+			_, err := prbuild.AppendVersion(in, newVersion("v2"))
+			if !errors.Is(err, prbuild.ErrVersionConflict) {
+				t.Fatalf("expected ErrVersionConflict, got %v", err)
+			}
+		})
 	}
 }
 

@@ -64,7 +64,9 @@ if [ "$PR_KIND" = "new-name" ]; then
 fi
 
 CLONE_DIR="$(mktemp -d)"
-git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${INDEX_REPO}.git" "$CLONE_DIR"
+# INDEX_REPO_CLONE_URL exists for test/openindexpr, which runs this script
+# against a local bare repository; the Action never sets it.
+git clone --depth 1 "${INDEX_REPO_CLONE_URL:-https://x-access-token:${GH_TOKEN}@github.com/${INDEX_REPO}.git}" "$CLONE_DIR"
 cd "$CLONE_DIR"
 git config user.name "connector-publish-action"
 git config user.email "actions@users.noreply.github.com"
@@ -92,15 +94,25 @@ fi
 "$REGISTRY_PR_BIN" apply -output-dir "$OUTPUT_DIR" -index-dir "$CLONE_DIR"
 git add "$CONNECTOR_FILE"
 
+PUSHED=false
 if git diff --cached --quiet; then
   echo "::notice::no changes to commit (this connector file is already up to date)" >&2
 else
   git commit -m "$PR_TITLE"
   git push origin "$BRANCH"
+  PUSHED=true
 fi
 
 if [ -n "$EXISTING_PR_NUMBER" ]; then
   PR_URL="$(gh pr view "$EXISTING_PR_NUMBER" --repo "$INDEX_REPO" --json url --jq '.url')"
+elif [ "$PUSHED" = false ]; then
+  # Nothing changed and no PR is open: the default branch already carries this
+  # exact version (apply checked the content and fails on a different one).
+  # There is no branch to open a PR from, so succeed with an empty pr-url
+  # instead of letting `gh pr create` fail on a branch never pushed.
+  echo "pr-url=" >>"$GITHUB_OUTPUT"
+  echo "::notice::${PR_TITLE#registry: } is already in ${INDEX_REPO} with the same content; no PR opened" >&2
+  exit 0
 else
   LABEL_ARGS=()
   for l in "${LABELS[@]}"; do
