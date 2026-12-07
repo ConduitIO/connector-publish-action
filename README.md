@@ -95,15 +95,22 @@ pins the generator to the matching tag (`v2.1.0`).
 | | New-name registration | Version bump |
 |---|---|---|
 | Trigger | `connector-name` absent from the verified index | `connector-name` present |
-| Content | Full connector object incl. `publisher.expectedOIDCIssuer`/`expectedIdentityPattern` | Only `connectors[].versions[]` for this name — `internal/prbuild.BuildVersionBump` has no parameter through which a caller could smuggle a `publisher`/`name` change in |
+| Content | Full connector object incl. `publisher.expectedOIDCIssuer`/`expectedIdentityPattern` | One version object appended to this name's `versions[]` in the index repo's current source file — `internal/prbuild.AppendVersion` inserts it and keeps every other byte, so no `publisher`/`name` change can be smuggled in and no existing version (its `yanked`/`deprecated` included) is rewritten |
 | Preflight | `first-registration-identity-ref-pattern` must be human-supplied (never derived from the current ref alone) | This run's resolved identity is regex-matched against the *already-pinned* pattern; a mismatch fails the connector repo's **own CI run**, before any index PR exists |
 | Labels | `registry/new-registration` | `registry/version-bump` + `automerge` (or `registry/human-review-required` instead of `automerge` on a self-hosted runner) |
 | Merge authority | Human, always. This Action never sets an automerge label or calls `gh pr merge` for this kind. | Still never merged by this Action — `automerge` only requests index-repo's own branch-protection + required-status-check bot to do it, gated by index-CI's independent re-verification (a separate repo/plan) |
 
 A version-bump PR can **never** register a new name or repoint an existing name's identity —
-structurally, not just by convention: `BuildVersionBump`'s only inputs are the already-verified
-existing connector and the new version, and there is no code path from a version-bump `Decision`
-back into `BuildNewConnector`.
+structurally, not just by convention: the plan step writes only the new version object
+(`new-version.json`), `registry-pr apply` appends it with `AppendVersion` and re-checks that every
+other top-level field and every existing version is byte-identical, and there is no code path from
+a version-bump `Decision` back into `BuildNewConnector`.
+
+The append targets the index repo's source file on the branch being pushed, never a file rebuilt
+from the signed index: the signed index lags the source until `index-sign` runs, and copying a
+rebuilt file over the source un-yanked six kafka versions in
+ConduitIO/conduit-connector-registry#129. If the source file already lists the version, `apply`
+leaves it unchanged.
 
 ## The fork attack, and how it's refused at every layer
 

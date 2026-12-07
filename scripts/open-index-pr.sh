@@ -32,6 +32,7 @@ set -euo pipefail
 : "${GH_TOKEN:?GH_TOKEN (index-repo-token) is required to open a PR}"
 : "${INDEX_REPO:?}"
 : "${OUTPUT_DIR:?}"
+: "${REGISTRY_PR_BIN:?REGISTRY_PR_BIN (the registry-pr binary the plan step built) is required}"
 
 META="$OUTPUT_DIR/pr-meta.json"
 if [ ! -f "$META" ]; then
@@ -63,7 +64,9 @@ if [ "$PR_KIND" = "new-name" ]; then
 fi
 
 CLONE_DIR="$(mktemp -d)"
-git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${INDEX_REPO}.git" "$CLONE_DIR"
+# INDEX_REPO_CLONE_URL exists for test/openindexpr, which runs this script
+# against a local bare repository; the Action never sets it.
+git clone --depth 1 "${INDEX_REPO_CLONE_URL:-https://x-access-token:${GH_TOKEN}@github.com/${INDEX_REPO}.git}" "$CLONE_DIR"
 cd "$CLONE_DIR"
 git config user.name "connector-publish-action"
 git config user.email "actions@users.noreply.github.com"
@@ -82,19 +85,34 @@ else
   git checkout -b "$BRANCH"
 fi
 
-mkdir -p "$(dirname "$CONNECTOR_FILE")"
-cp "$OUTPUT_DIR/$CONNECTOR_FILE" "$CONNECTOR_FILE"
+# Apply the plan to the file as it is on this branch, not the copy the plan
+# step built: a version bump appends one version object and keeps every
+# existing byte (yanks, deprecations, fields this Action does not model). The
+# plan step works from the signed index, which lags this repository until
+# index-sign runs; copying a file rebuilt from it un-yanked six kafka versions
+# in ConduitIO/conduit-connector-registry#129.
+"$REGISTRY_PR_BIN" apply -output-dir "$OUTPUT_DIR" -index-dir "$CLONE_DIR"
 git add "$CONNECTOR_FILE"
 
+PUSHED=false
 if git diff --cached --quiet; then
   echo "::notice::no changes to commit (this connector file is already up to date)" >&2
 else
   git commit -m "$PR_TITLE"
   git push origin "$BRANCH"
+  PUSHED=true
 fi
 
 if [ -n "$EXISTING_PR_NUMBER" ]; then
   PR_URL="$(gh pr view "$EXISTING_PR_NUMBER" --repo "$INDEX_REPO" --json url --jq '.url')"
+elif [ "$PUSHED" = false ]; then
+  # Nothing changed and no PR is open: the default branch already carries this
+  # exact version (apply checked the content and fails on a different one).
+  # There is no branch to open a PR from, so succeed with an empty pr-url
+  # instead of letting `gh pr create` fail on a branch never pushed.
+  echo "pr-url=" >>"$GITHUB_OUTPUT"
+  echo "::notice::${PR_TITLE#registry: } is already in ${INDEX_REPO} with the same content; no PR opened" >&2
+  exit 0
 else
   LABEL_ARGS=()
   for l in "${LABELS[@]}"; do

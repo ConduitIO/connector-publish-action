@@ -235,19 +235,24 @@ func TestRun_VersionBump_MatchingIdentity(t *testing.T) {
 		t.Fatal("expected a matching-identity, github-hosted version bump to be automerge-eligible")
 	}
 
-	fileBytes, err := os.ReadFile(filepath.Join(outputDir, "index/connectors/postgres.json"))
+	// A version bump plans only the new version object; the connector file
+	// is changed by `registry-pr apply` against the index repo's source.
+	if _, err := os.Stat(filepath.Join(outputDir, "index/connectors/postgres.json")); err == nil {
+		t.Fatal("a version bump must not write a whole connector file rebuilt from the signed index")
+	}
+	if result.NewVersionFile != "new-version.json" {
+		t.Fatalf("expected newVersionFile=new-version.json, got %q", result.NewVersionFile)
+	}
+	vb, err := os.ReadFile(filepath.Join(outputDir, result.NewVersionFile))
 	if err != nil {
-		t.Fatalf("expected the connector file to be written: %v", err)
+		t.Fatalf("expected the new version object to be written: %v", err)
 	}
-	var connector conduitindex.Connector
-	if err := json.Unmarshal(fileBytes, &connector); err != nil {
-		t.Fatalf("connector file does not parse: %v", err)
+	var v conduitindex.ConnectorVersion
+	if err := json.Unmarshal(vb, &v); err != nil {
+		t.Fatalf("new-version.json does not parse: %v", err)
 	}
-	if connector.Publisher.ExpectedIdentityPattern != postgresPinnedPattern {
-		t.Fatalf("publisher pin must be untouched by a version bump: got %q", connector.Publisher.ExpectedIdentityPattern)
-	}
-	if len(connector.Versions) != 2 {
-		t.Fatalf("expected exactly one appended version (2 total), got %d", len(connector.Versions))
+	if v.Version != "0.14.1" || len(v.Artifacts) != 1 {
+		t.Fatalf("unexpected planned version: %+v", v)
 	}
 }
 
