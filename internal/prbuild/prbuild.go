@@ -15,11 +15,12 @@
 // Package prbuild assembles the index-repo PR content and body text for
 // both routing outcomes (conduit-registry-plans/step4-publishing-action.md
 // §3). It never has access to anything that would let it construct a
-// diff wider than what routing.Decide authorized: BuildVersionBump takes
-// the ALREADY-VERIFIED existing connector.Connector and returns a copy
-// with exactly one appended version — there is no code path in this
-// package that can set/change Publisher, Name, DisplayName, Description,
-// or Repository on a version-bump.
+// diff wider than what routing.Decide authorized: AppendVersion inserts
+// exactly one version object into the index repository's current source
+// file and keeps every other byte, so there is no code path in this package
+// that can set/change Publisher, Name, DisplayName, Description, Repository,
+// or any existing version (its `yanked`/`deprecated` included) on a
+// version-bump.
 package prbuild
 
 import (
@@ -63,19 +64,6 @@ func BuildNewConnector(in NewConnectorInput) conduitindex.Connector {
 		},
 		Versions: []conduitindex.ConnectorVersion{in.Version},
 	}
-}
-
-// BuildVersionBump returns a copy of existing with newVersion appended to
-// Versions — every other field (Name, DisplayName, Description,
-// Repository, Publisher, and every prior Versions[] entry) is copied
-// byte-for-field from the already-verified index entry, unchanged. This is
-// the structural enforcement of step4 §3.2 step 3's scope-limited diff:
-// this function has no parameter through which a caller could smuggle a
-// Publisher/Name change into a version-bump.
-func BuildVersionBump(existing conduitindex.Connector, newVersion conduitindex.ConnectorVersion) conduitindex.Connector {
-	updated := existing
-	updated.Versions = append(append([]conduitindex.ConnectorVersion{}, existing.Versions...), newVersion)
-	return updated
 }
 
 // MarshalConnectorFile renders c as the index-repo per-connector source

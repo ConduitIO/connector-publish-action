@@ -231,4 +231,5 @@ runs:
         GH_TOKEN: ${{ inputs.index-repo-token }}
         INDEX_REPO: ${{ inputs.index-repo }}
         OUTPUT_DIR: ${{ github.action_path }}/.registry-pr
+        REGISTRY_PR_BIN: ${{ github.action_path }}/.bin/registry-pr
       run: ${{ github.action_path }}/scripts/open-index-pr.sh

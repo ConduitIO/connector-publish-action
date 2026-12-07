@@ -32,6 +32,7 @@ set -euo pipefail
 : "${GH_TOKEN:?GH_TOKEN (index-repo-token) is required to open a PR}"
 : "${INDEX_REPO:?}"
 : "${OUTPUT_DIR:?}"
+: "${REGISTRY_PR_BIN:?REGISTRY_PR_BIN (the registry-pr binary the plan step built) is required}"
 
 META="$OUTPUT_DIR/pr-meta.json"
 if [ ! -f "$META" ]; then
@@ -82,8 +83,13 @@ else
   git checkout -b "$BRANCH"
 fi
 
-mkdir -p "$(dirname "$CONNECTOR_FILE")"
-cp "$OUTPUT_DIR/$CONNECTOR_FILE" "$CONNECTOR_FILE"
+# Apply the plan to the file as it is on this branch, not the copy the plan
+# step built: a version bump appends one version object and keeps every
+# existing byte (yanks, deprecations, fields this Action does not model). The
+# plan step works from the signed index, which lags this repository until
+# index-sign runs; copying a file rebuilt from it un-yanked six kafka versions
+# in ConduitIO/conduit-connector-registry#129.
+"$REGISTRY_PR_BIN" apply -output-dir "$OUTPUT_DIR" -index-dir "$CLONE_DIR"
 git add "$CONNECTOR_FILE"
 
 if git diff --cached --quiet; then

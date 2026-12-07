@@ -41,42 +41,6 @@ func existingConnector() conduitindex.Connector {
 	}
 }
 
-// TestBuildVersionBump_ScopeLimited is the structural proof of step4 §3.2
-// step 3: appending a version must not change ANY other field, and must
-// not touch prior versions[] entries.
-func TestBuildVersionBump_ScopeLimited(t *testing.T) {
-	existing := existingConnector()
-	newVersion := conduitindex.ConnectorVersion{Version: "0.14.1", MinConduitVersion: "0.15.0", MinProtocolVersion: "0.9.0"}
-
-	updated := prbuild.BuildVersionBump(existing, newVersion)
-
-	if updated.Name != existing.Name ||
-		updated.DisplayName != existing.DisplayName ||
-		updated.Description != existing.Description ||
-		updated.Repository != existing.Repository {
-		t.Fatalf("non-versions[] field changed:\n got: %+v\nwant: %+v", updated, existing)
-	}
-	if diff := cmp.Diff(existing.Publisher, updated.Publisher); diff != "" {
-		t.Fatalf("Publisher must be byte-identical after a version bump (-want +got):\n%s", diff)
-	}
-	if len(updated.Versions) != len(existing.Versions)+1 {
-		t.Fatalf("expected exactly one appended version, got %d (had %d)", len(updated.Versions), len(existing.Versions))
-	}
-	if diff := cmp.Diff(existing.Versions[0], updated.Versions[0]); diff != "" {
-		t.Fatalf("prior version entry must be untouched (-want +got):\n%s", diff)
-	}
-	if updated.Versions[len(updated.Versions)-1].Version != "0.14.1" {
-		t.Fatalf("expected the new version to be appended, got %+v", updated.Versions)
-	}
-
-	// Mutating the returned slice must not alias the original — a defensive
-	// check that BuildVersionBump copied rather than aliased the backing array.
-	updated.Versions[0].Version = "TAMPERED"
-	if existing.Versions[0].Version == "TAMPERED" {
-		t.Fatal("BuildVersionBump must not alias the existing connector's Versions backing array")
-	}
-}
-
 func TestBuildNewConnector(t *testing.T) {
 	version := conduitindex.ConnectorVersion{Version: "1.0.0", MinConduitVersion: "0.15.0", MinProtocolVersion: "0.9.0"}
 	c := prbuild.BuildNewConnector(prbuild.NewConnectorInput{

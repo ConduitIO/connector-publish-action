@@ -77,20 +77,24 @@ type config struct {
 // planResult is what this command writes to <outputDir>/pr-meta.json for
 // action.yml's bash steps to consume with jq.
 type planResult struct {
-	PRKind             string   `json:"prKind"`
-	Blocked            bool     `json:"blocked"`
-	BlockReason        string   `json:"blockReason,omitempty"`
-	ResolvedIdentity   string   `json:"resolvedIdentity"`
-	BuilderID          string   `json:"builderId"`
-	Labels             []string `json:"labels"`
-	AutoMerge          bool     `json:"autoMerge"`
-	Marker             string   `json:"marker"`
-	ConnectorFilePath  string   `json:"connectorFilePath"`
-	PRTitle            string   `json:"prTitle"`
-	PRBody             string   `json:"prBody"`
-	Warnings           []string `json:"warnings,omitempty"`
-	ProvenanceSubjects string   `json:"provenanceSubjects"`
-	DryRun             bool     `json:"dryRun"`
+	PRKind            string   `json:"prKind"`
+	Blocked           bool     `json:"blocked"`
+	BlockReason       string   `json:"blockReason,omitempty"`
+	ResolvedIdentity  string   `json:"resolvedIdentity"`
+	BuilderID         string   `json:"builderId"`
+	Labels            []string `json:"labels"`
+	AutoMerge         bool     `json:"autoMerge"`
+	Marker            string   `json:"marker"`
+	ConnectorFilePath string   `json:"connectorFilePath"`
+	PRTitle           string   `json:"prTitle"`
+	PRBody            string   `json:"prBody"`
+	Warnings          []string `json:"warnings,omitempty"`
+	// NewVersionFile (version-bump only) is the version object to append,
+	// relative to the output dir. The apply subcommand appends it to the
+	// index repository's current source file.
+	NewVersionFile     string `json:"newVersionFile,omitempty"`
+	ProvenanceSubjects string `json:"provenanceSubjects"`
+	DryRun             bool   `json:"dryRun"`
 }
 
 func main() {
@@ -101,6 +105,9 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "apply" {
+		return runApply(args[1:])
+	}
 	cfg, err := parseFlags(args)
 	if err != nil {
 		return err
@@ -231,16 +238,22 @@ func run(args []string) error {
 		}
 
 	case routing.KindVersionBump:
-		updated := prbuild.BuildVersionBump(*decision.ExistingConnector, newVersion)
-		fileBytes, err := prbuild.MarshalConnectorFile(updated)
+		// Only the new version object is written here. The signed index this
+		// run verified lags the index repository's source files until
+		// index-sign runs, so a file rebuilt from it would drop whatever was
+		// merged since (registry #129 un-yanked six kafka versions that way).
+		// open-index-pr.sh appends this object to the source file it checks
+		// out, with `registry-pr apply`.
+		fileBytes, err := json.MarshalIndent(newVersion, "", "  ")
 		if err != nil {
-			return err
+			return fmt.Errorf("marshaling version %s: %w", cfg.version, err)
 		}
 		result.PRKind = "version-bump"
+		result.NewVersionFile = newVersionFile
 		result.ConnectorFilePath = connectorFilePath(cfg.connectorName)
 		result.PRTitle = fmt.Sprintf("registry: %s %s", cfg.connectorName, cfg.version)
 		result.PRBody = prbuild.VersionBumpPRBody(cfg.connectorName, cfg.version, resolvedSAN, trust.ExpectedBuilderID, decision.ForceHumanReview, result.Marker)
-		if err := writeConnectorFile(cfg, result.ConnectorFilePath, fileBytes); err != nil {
+		if err := writeConnectorFile(cfg, result.NewVersionFile, append(fileBytes, '\n')); err != nil {
 			return err
 		}
 
@@ -258,6 +271,8 @@ func isIdentityMismatch(err error, target **routing.IdentityMismatchError) bool 
 	}
 	return ok
 }
+
+const newVersionFile = "new-version.json"
 
 func connectorFilePath(name string) string {
 	return fmt.Sprintf("index/connectors/%s.json", name)
