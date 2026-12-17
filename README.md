@@ -29,6 +29,15 @@ copy-pasteable setup):
 This is **not** a one-line adopt: it is a composite action plus a required, templated second job
 for SLSA provenance. See the reference workflow for the full three-job shape.
 
+**Stamp the version in `build-command`.** The Action signs whatever your build produces; it does
+not set the version. A connector built with the SDK passes a `version` variable to
+`sdk.YAMLSpecification`, which replaces the version in `connector.yaml`, so a binary built without
+`-ldflags "-X '<module>.version=${GITHUB_REF_NAME}'"` reports `(devel)` and Conduit lists it as
+`standalone:<name>@(devel)`; a pipeline that pins the released version does not match it. Use the
+same `-X` symbol as your `.goreleaser.yml` (a wrong path is silently ignored). In December 2026 the
+registry binaries of generator, log, s3, elasticsearch, postgres, kafka and file were all published
+this way; the reference workflow now shows the flag.
+
 ## Why composite, not reusable — the load-bearing constraint
 
 **This repository ships `action.yml` as a composite action, invoked via `uses:` steps *inside* the
