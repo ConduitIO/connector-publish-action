@@ -79,8 +79,18 @@ jobs:
           # Runs once per (os, arch) cell with GOOS/GOARCH/OUTPUT_PATH set.
           # Replace with your own build (goreleaser, make, a wrapper script
           # — anything that honors these three env vars).
+          #
+          # Stamp the version. A connector built with the SDK passes a
+          # `version` variable to sdk.YAMLSpecification, which replaces the
+          # version in connector.yaml; unstamped, the signed binary reports
+          # "(devel)" and Conduit lists it as standalone:<name>@(devel), so a
+          # pipeline pinning the released version does not match it. Use the
+          # same -X symbol as your .goreleaser.yml (your module path + .version);
+          # a wrong path is silently ignored by the linker.
           build-command: |
-            CGO_ENABLED=0 go build -o "$OUTPUT_PATH" ./cmd/connector
+            CGO_ENABLED=0 go build \
+              -ldflags "-s -w -X 'github.com/conduitio/conduit-connector-postgres.version=${GITHUB_REF_NAME}'" \
+              -o "$OUTPUT_PATH" ./cmd/connector
 
       # slsa-github-generator's generic generator needs base64-encoded
       # sha256 subject digests in ITS OWN input shape — derive that

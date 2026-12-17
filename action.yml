@@ -28,7 +28,10 @@ inputs:
     description: >-
       Shell command that produces ONE artifact per (os, arch) cell of
       build-matrix. Invoked once per cell with GOOS/GOARCH/OUTPUT_PATH set
-      in its environment. Required in "build" mode.
+      in its environment. Required in "build" mode. Stamp the connector
+      version into the binary (for an SDK connector,
+      -ldflags "-X '<module>.version=${GITHUB_REF_NAME}'", the symbol your
+      .goreleaser.yml uses); unstamped, it reports "(devel)" to Conduit.
     required: false
     default: ''
   build-matrix:
